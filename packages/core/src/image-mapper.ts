@@ -375,6 +375,26 @@ function isLegacyWan(m: string): boolean {
   return !!vm && Number(vm[1]) <= 5;
 }
 
+/** Convert raw Base64 to the MIME-prefixed data URL used by DashScope. */
+function toDashScopeImageSource(image: string, { allowGifAndTiff = false } = {}): string {
+  if (/^(https?:|data:)/i.test(image)) return image;
+  const base64 = image.replace(/\s/g, '');
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return image;
+
+  const header = Buffer.from(base64.slice(0, 16), 'base64');
+  const hex = header.toString('hex');
+  let mimeType: string;
+  if (hex.startsWith('ffd8ff')) mimeType = 'image/jpeg';
+  else if (hex.startsWith('89504e470d0a1a0a')) mimeType = 'image/png';
+  else if (hex.startsWith('424d')) mimeType = 'image/bmp';
+  else if (hex.startsWith('52494646') && hex.slice(16) === '57454250') mimeType = 'image/webp';
+  else if (allowGifAndTiff && /^474946383[79]61/.test(hex)) mimeType = 'image/gif';
+  else if (allowGifAndTiff && /^(49492a00|4d4d002a)/.test(hex)) mimeType = 'image/tiff';
+  else return image;
+
+  return `data:${mimeType};base64,${base64}`;
+}
+
 /** Emit dialek DashScope (Qwen-Image / Wan / Kling-hosted — envelope sama). */
 function emitQwen(intent: CanonicalImageIntent, model: string): MappedImageRequest {
   const m = bareModel(model);
@@ -424,7 +444,10 @@ function emitQwen(intent: CanonicalImageIntent, model: string): MappedImageReque
 
   // Wan 2.6 / 2.7: kembali ke bentuk messages, params spesifik Wan.
   if (/^wan/i.test(m)) {
-    const wanContent: Array<Record<string, unknown>> = intent.images.map((image) => ({ image }));
+    const isWan27 = /^wan[-_]?2[._-]?7/i.test(m);
+    const wanContent: Array<Record<string, unknown>> = intent.images.map((image) => ({
+      image: isWan27 ? toDashScopeImageSource(image) : image,
+    }));
     if (intent.prompt) wanContent.push({ text: intent.prompt });
     const out: Record<string, unknown> = {
       model,
@@ -434,7 +457,7 @@ function emitQwen(intent: CanonicalImageIntent, model: string): MappedImageReque
     if (intent.n !== undefined) params.n = intent.n;
     // Wan 2.7 menerima shorthand "1K"/"2K"/"4K" — resolution eksplisit
     // (dialek Kling) langsung jadi shorthand; tanpa itu, preset W*H per kelas.
-    if (intent.resolution && /^wan[-_]?2[._-]?7/i.test(m)) {
+    if (intent.resolution && isWan27) {
       params.size = intent.resolution.toUpperCase(); // '1k' → '1K'
     } else if (intent.sizeClass) {
       params.size = dashscopeSizeFor(model, intent.sizeClass);
@@ -453,7 +476,10 @@ function emitQwen(intent: CanonicalImageIntent, model: string): MappedImageReque
   }
 
   // Qwen-Image (gen & edit — bentuknya sama).
-  const content: Array<Record<string, unknown>> = intent.images.map((image) => ({ image }));
+  const isQwenImage30 = /^qwen-image-3\.0(?:-|$)/.test(m);
+  const content: Array<Record<string, unknown>> = intent.images.map((image) => ({
+    image: isQwenImage30 ? toDashScopeImageSource(image, { allowGifAndTiff: true }) : image,
+  }));
   if (intent.prompt) content.push({ text: intent.prompt });
   const out: Record<string, unknown> = {
     model,
