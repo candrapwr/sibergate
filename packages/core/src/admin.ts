@@ -10,6 +10,7 @@ import { clearProxyLogs } from './proxy/log.js';
 import { pushConsoleLog } from './console-log.js';
 import { slimRequestMetadata } from './logger.js';
 import type { McpToolMeta, Provider, VideoJob, VideoJobStatus } from './types.js';
+import { dashScopeVideoOrigin } from './dashscope.js';
 import { mcpToolsCall, mcpToolsList, resetMcpClient } from './mcp/client.js';
 import {
   buildModelParams,
@@ -572,6 +573,8 @@ function rowToVideoJob(row: any): VideoJob {
     providerId: row.provider_id,
     modelId: row.model_id,
     pollTool: row.poll_tool ?? null,
+    upstreamOrigin: row.upstream_origin ?? null,
+    upstreamKeyId: row.upstream_key_id ?? null,
     taskRef: row.task_ref ?? null,
     status: row.status,
     progress: row.progress ?? 0,
@@ -589,28 +592,34 @@ export function createVideoJob(input: {
   providerId: string;
   modelId: string;
   pollTool?: string | null;
+  upstreamOrigin?: string | null;
+  upstreamKeyId?: string | null;
   taskRef?: string | null;
   status: VideoJobStatus;
   result?: Record<string, unknown> | null;
   videoUrls?: string[];
+  error?: string | null;
   apiKeyId?: string | null;
 }): VideoJob {
   const db = getDb();
   const id = `video_${randomUUID().replace(/-/g, '').slice(0, 20)}`;
   db.prepare(
-    `INSERT INTO video_jobs (id, route_id, provider_id, model_id, poll_tool, task_ref, status, progress, result, video_urls, error, api_key_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+    `INSERT INTO video_jobs (id, route_id, provider_id, model_id, poll_tool, upstream_origin, upstream_key_id, task_ref, status, progress, result, video_urls, error, api_key_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     input.routeId,
     input.providerId,
     input.modelId,
     input.pollTool ?? null,
+    input.upstreamOrigin ?? null,
+    input.upstreamKeyId ?? null,
     input.taskRef ?? null,
     input.status,
     input.status === 'completed' ? 100 : 0,
     input.result ? json(input.result) : null,
     json(input.videoUrls ?? []),
+    input.error ?? null,
     input.apiKeyId ?? null,
   );
   return getVideoJob(id)!;
@@ -657,7 +666,10 @@ export function updateVideoJob(id: string, patch: {
     values.push(patch.error);
   }
   values.push(id);
-  db.prepare(`UPDATE video_jobs SET ${sets.join(', ')} WHERE id = ?`).run(...values);
+  // Overlapping polls can finish out of order. Preserve terminal states and
+  // prevent a stale queued response from moving an in-progress job backward.
+  const eligible = patch.status === 'queued' ? "status = 'queued'" : "status IN ('queued', 'in_progress')";
+  db.prepare(`UPDATE video_jobs SET ${sets.join(', ')} WHERE id = ? AND ${eligible}`).run(...values);
   return getVideoJob(id);
 }
 
@@ -849,6 +861,8 @@ function redactProvider(row: any): Record<string, unknown> | null {
       }
     }
     modalities = [...caps];
+  } else if (dashScopeVideoOrigin(row.base_url) && !modalities.includes('video')) {
+    modalities.push('video');
   }
   return {
     id: row.id,

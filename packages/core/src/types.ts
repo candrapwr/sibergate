@@ -220,7 +220,7 @@ export type VideoJobStatus = 'queued' | 'in_progress' | 'completed' | 'failed';
 /**
  * Satu job generasi video (modality 'video', OpenAI-style /v1/videos).
  * Dibuat saat POST /v1/videos; task async upstream dilacak via task_ref
- * (generation_id di MCP Kling) dan di-poll lewat tool polling saat GET.
+ * (generation_id MCP atau task_id DashScope) dan di-poll saat GET.
  */
 export interface VideoJob {
   id: string;
@@ -230,6 +230,10 @@ export interface VideoJob {
   modelId: string;
   /** Tool polling (mis. query_tasks) untuk task async; null bila sync. */
   pollTool: string | null;
+  /** DashScope origin used for submission. Null for MCP jobs. */
+  upstreamOrigin: string | null;
+  /** Upstream key selected at submit time, independent of the current default. */
+  upstreamKeyId: string | null;
   /** Ref task upstream (generation_id / task_id); null bila sync selesai. */
   taskRef: string | null;
   status: VideoJobStatus;

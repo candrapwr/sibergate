@@ -1,5 +1,6 @@
-import { GatewayCallError, type AdapterCall } from '../provider.js';
+import type { AdapterCall } from '../provider.js';
 import { mcpVideoSubmit } from '../mcp/media.js';
+import { submitDashScopeVideo } from './dashscope-video.js';
 
 /**
  * Video generation — modality 'video' (OpenAI-style /v1/videos).
@@ -11,17 +12,11 @@ import { mcpVideoSubmit } from '../mcp/media.js';
  * (taskRef/status/videoUrls/...) — handler /v1/videos yang membuat job row
  * dan membentuk objek video OpenAI (status queued/completed) darinya.
  *
- * Provider REST (OpenAI Sora dkk.) belum didukung — modality ini lahir utk
- * jalur MCP; passthrough REST menyusul saat ada kebutuhan.
+ * REST targets use the DashScope adapter for Wan 3.0 video.
  */
 export async function video(call: AdapterCall): Promise<Response> {
   const { provider, model, body, signal } = call;
-  if (provider.protocol !== 'mcp') {
-    throw new GatewayCallError(
-      'unsupported',
-      `Video modality saat ini hanya mendukung provider MCP (target '${provider.id}' bukan provider MCP).`,
-    );
-  }
+  if (provider.protocol !== 'mcp') return submitDashScopeVideo(call);
   const normalized = await mcpVideoSubmit(
     provider,
     model,

@@ -4,4 +4,4 @@
  * the counts here to avoid bundling the large provider list into the client.
  * (kling-mcp = provider MCP pertama; tools-nya di-sync live, bukan preset.)
  */
-export const KNOWN_STATS = { providers: 19, models: 206 } as const;
+export const KNOWN_STATS = { providers: 20, models: 208 } as const;

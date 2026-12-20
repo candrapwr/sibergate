@@ -1,22 +1,23 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { ImageIcon, Volume2, Music, Loader2, Download } from 'lucide-react';
+import { Clapperboard, ImageIcon, Volume2, Music, Loader2, Download } from 'lucide-react';
 import { toast } from 'sonner';
 import { useRoutes } from '@/lib/queries';
-import type { RouteModality } from '@/lib/types';
 import { PageHeader } from '@/components/layout/page-header';
+import { VideoGenerator } from '@/components/video-generator';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
-type Tab = 'image' | 'speech' | 'music';
+type Tab = 'image' | 'video' | 'speech' | 'music';
 
-const TABS: Array<{ id: Tab; label: string; icon: typeof ImageIcon; modality: RouteModality }> = [
-  { id: 'image', label: 'Image', icon: ImageIcon, modality: 'image' },
-  { id: 'speech', label: 'Speech', icon: Volume2, modality: 'speech' },
-  { id: 'music', label: 'Music', icon: Music, modality: 'music' },
+const TABS: Array<{ id: Tab; label: string; icon: typeof ImageIcon }> = [
+  { id: 'image', label: 'Image', icon: ImageIcon },
+  { id: 'video', label: 'Video', icon: Clapperboard },
+  { id: 'speech', label: 'Speech', icon: Volume2 },
+  { id: 'music', label: 'Music', icon: Music },
 ];
 
 export default function MediaPlaygroundPage() {
@@ -34,7 +35,7 @@ export default function MediaPlaygroundPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Media Playground" subtitle="Test image, speech & music routes" />
+      <PageHeader title="Media Playground" subtitle="Test image, video, speech & music routes" />
 
       {/* Tabs */}
       <div className="flex gap-2">
@@ -73,6 +74,7 @@ export default function MediaPlaygroundPage() {
           </Card>
 
           {tab === 'image' && <ImageGen routes={routesForTab.map((r) => r.id)} apiKey={apiKey} />}
+          {tab === 'video' && <VideoGenerator routes={routesForTab.map((r) => r.id)} apiKey={apiKey} />}
           {tab === 'speech' && <SpeechGen routes={routesForTab.map((r) => r.id)} apiKey={apiKey} />}
           {tab === 'music' && <MusicGen routes={routesForTab.map((r) => r.id)} apiKey={apiKey} />}
         </>

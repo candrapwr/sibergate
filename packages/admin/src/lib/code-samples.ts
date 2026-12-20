@@ -38,6 +38,8 @@ function defaultPrompt(modality?: string): string {
   switch (modality) {
     case 'image':
       return 'A cat in a spacesuit, cinematic lighting';
+    case 'video':
+      return 'A kitten running across a moonlit rooftop';
     case 'music':
       return 'Lo-fi hip-hop with warm Rhodes piano, 90 BPM';
     case 'speech':
@@ -77,6 +79,8 @@ export function bodyForModality(ctx: SampleContext): string {
   switch (ctx.modality) {
     case 'image':
       return JSON.stringify({ model: ctx.routeId, prompt, n: 1, size: '1024x1024' }, null, 2);
+    case 'video':
+      return JSON.stringify({ model: ctx.routeId, prompt, seconds: '5' }, null, 2);
     case 'speech':
       return JSON.stringify({ model: ctx.routeId, input: prompt, voice: 'alloy' }, null, 2);
     case 'embed':
@@ -237,9 +241,8 @@ const res = await fetch("${c.baseUrl}${ep.path}", {
 const { text } = await res.json();
 console.log(text);`;
     }
-    // music
     const body = bodyForModality(c);
-    return `// /v1/music/generations is a SiberGate extension — no SDK, use fetch.
+    return `// Submit ${c.modality === 'video' ? 'a video job' : 'a music request'} using fetch.
 const res = await fetch("${c.baseUrl}${ep.path}", {
   method: "POST",
   headers: {
@@ -248,8 +251,7 @@ const res = await fetch("${c.baseUrl}${ep.path}", {
   },
   body: JSON.stringify(${body}),
 });
-const { audio } = await res.json(); // data-uri or URL
-console.log(audio);`;
+${c.modality === 'video' ? 'console.log(await res.json()); // Use the returned ID to poll GET /v1/videos/{id}.' : 'const { audio } = await res.json(); // data-uri or URL\nconsole.log(audio);'}`;
   },
 
   /* ──────────────────────────── Python ─────────────────────────── */
@@ -332,9 +334,8 @@ res = requests.post(
 )
 print(res.json()["text"])`;
     }
-    // music
     const body = bodyForModality(c);
-    return `# /v1/music/generations is a SiberGate extension — no SDK, use requests.
+    return `# Submit ${c.modality === 'video' ? 'a video job' : 'a music request'} using requests.
 import json, requests
 
 res = requests.post(
@@ -345,7 +346,7 @@ res = requests.post(
     },
     data=json.dumps(${body}),
 )
-print(res.json()["audio"])  # data-uri or URL`;
+${c.modality === 'video' ? 'print(res.json())  # Use the returned ID to poll GET /v1/videos/{id}.' : 'print(res.json()["audio"])  # data-uri or URL'}`;
   },
 
   /* ────────────────────────────── PHP ──────────────────────────── */
@@ -504,6 +505,8 @@ function phpBody(c: SampleContext): string {
   switch (c.modality) {
     case 'image':
       return `["model" => "${c.routeId}", "prompt" => "${prompt}", "n" => 1, "size" => "1024x1024"]`;
+    case 'video':
+      return `["model" => "${c.routeId}", "prompt" => "${prompt}", "seconds" => "5"]`;
     case 'speech':
       return `["model" => "${c.routeId}", "input" => "${prompt}", "voice" => "alloy"]`;
     case 'embed':
@@ -521,6 +524,8 @@ function goBody(c: SampleContext): string {
   switch (c.modality) {
     case 'image':
       return `map[string]any{"model": "${c.routeId}", "prompt": "${prompt}", "n": 1, "size": "1024x1024"}`;
+    case 'video':
+      return `map[string]any{"model": "${c.routeId}", "prompt": "${prompt}", "seconds": "5"}`;
     case 'speech':
       return `map[string]any{"model": "${c.routeId}", "input": "${prompt}", "voice": "alloy"}`;
     case 'embed':

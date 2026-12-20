@@ -1,7 +1,7 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import { FlaskConical, Play, Loader2, Plus, Trash2, Copy, Check } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { FlaskConical, Play, Loader2, Plus, Trash2, Copy, Check, Download, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Route } from '@/lib/types';
 import { useRouteTest, type RawResult } from '@/hooks/use-route-test';
@@ -13,6 +13,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { formatMs } from '@/lib/utils';
 import { modalityEndpoint } from '@/lib/modality-endpoints';
 import { bodyForModality, detectBaseUrl, buildCurlPreview } from '@/lib/code-samples';
+import { isVideoJob, videoJobPath, type VideoJob } from '@/lib/video-jobs';
+import { VideoPreview } from '@/components/video-preview';
 
 /**
  * Inline mini-Postman: edit the request (method/URL/headers/body), preview the
@@ -62,22 +64,41 @@ export function RouteTestDialog({ route }: { route: Route }) {
 
   const { sendRaw, testing } = useRouteTest();
   const [result, setResult] = useState<RawResult | null>(null);
+  const [videoJob, setVideoJob] = useState<VideoJob | null>(null);
   const [copied, setCopied] = useState(false);
+  const mediaUrl = result?.mediaUrl;
+
+  useEffect(() => {
+    if (mediaUrl) return () => URL.revokeObjectURL(mediaUrl);
+  }, [mediaUrl]);
 
   const curlPreview = buildCurlPreview({ method, url: externalUrl, headers, body });
 
-  const run = async () => {
+  const run = async (requestMethod = method, requestPath = path) => {
     try {
-      const r = await sendRaw({ method, proxyPath: path, headers, body });
-      // Revoke object URL audio dari run sebelumnya supaya tidak bocor memory.
-      if (result?.audioUrl) URL.revokeObjectURL(result.audioUrl);
+      if (modality === 'video' && requestMethod === 'POST') setVideoJob(null);
+      const r = await sendRaw({ method: requestMethod, proxyPath: requestPath, headers, body });
       setResult(r);
+      if (modality === 'video' && r.ok && r.headers['content-type']?.includes('json')) {
+        const response: unknown = JSON.parse(r.body);
+        if (isVideoJob(response)) setVideoJob(response);
+        else if (requestMethod === 'DELETE') setVideoJob(null);
+      } else if (modality === 'video' && requestMethod === 'DELETE' && r.ok) {
+        setVideoJob(null);
+      }
       if (r.ok) toast.success(`${r.status} in ${formatMs(r.latencyMs)}`);
       else if (r.status === 0) toast.error(r.statusText || 'Network error');
       else toast.error(`${r.status} ${r.statusText}`);
     } catch (err) {
       toast.error((err as Error).message);
     }
+  };
+
+  const readVideoJob = (id: string, content = false) => {
+    const proxyPath = `${videoJobPath(id)}${content ? '/content' : ''}`;
+    setMethod('GET');
+    setPath(proxyPath);
+    void run('GET', proxyPath);
   };
 
   const copyCurl = () => {
@@ -177,10 +198,32 @@ export function RouteTestDialog({ route }: { route: Route }) {
             </Button>
           </div>
 
-          <Button onClick={run} disabled={testing} className="w-full">
+          <Button onClick={() => void run()} disabled={testing} className="w-full">
             {testing ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
             {testing ? 'Running…' : 'Run'}
           </Button>
+
+          {videoJob && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="muted">{videoJob.status}</Badge>
+              <Button size="sm" variant="outline" disabled={testing} onClick={() => readVideoJob(videoJob.id)}>
+                <RefreshCw size={14} /> Check status
+              </Button>
+              {videoJob.status === 'completed' && (
+                <Button size="sm" variant="outline" disabled={testing} onClick={() => readVideoJob(videoJob.id, true)}>
+                  <Download size={14} /> Fetch video
+                </Button>
+              )}
+              <Button size="sm" variant="ghost" disabled={testing} onClick={() => {
+                setMethod('POST');
+                setPath(defaultProxyPath);
+                setVideoJob(null);
+                setResult(null);
+              }}>
+                New video request
+              </Button>
+            </div>
+          )}
 
           {result && <ResponsePanel result={result} />}
         </div>
@@ -217,10 +260,12 @@ function ResponsePanel({ result }: { result: RawResult }) {
       {/* Body */}
       <div className="space-y-1">
         <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Response body</div>
-        {result.audioUrl ? (
+        {result.mediaUrl && result.headers['content-type']?.startsWith('video/') ? (
+          <VideoPreview src={result.mediaUrl} />
+        ) : result.mediaUrl ? (
           <div className="space-y-1.5 rounded-md border border-border bg-card p-2">
-            <audio controls src={result.audioUrl} className="w-full" />
-            <a href={result.audioUrl} download="speech-output" className="text-[11px] text-primary hover:underline">
+            <audio controls src={result.mediaUrl} className="w-full" />
+            <a href={result.mediaUrl} download="speech-output" className="text-[11px] text-primary hover:underline">
               Download audio ({result.headers['content-type'] ?? 'audio'})
             </a>
           </div>

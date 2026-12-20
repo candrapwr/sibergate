@@ -544,6 +544,19 @@ export const KNOWN_PROVIDERS: KnownProvider[] = [
       { id: 'qwen3-rerank', displayName: 'Qwen3 Rerank', modalities: ['embeddings'] },
     ],
   },
+  {
+    id: 'qwen-payg',
+    name: 'QwenCloud Pay-as-you-go (Singapore Video)',
+    baseUrl: 'https://ap-southeast-1.maas.qwencloudapi.com/compatible-mode/v1',
+    authScheme: 'bearer',
+    apiKeyEnv: 'DASHSCOPE_API_KEY',
+    docsUrl: 'https://docs.qwencloud.com/developer-guides/video-generation/wan30-video',
+    endpoints: {},
+    models: [
+      { id: 'wan3.0-video', displayName: 'Wan 3.0 Video', modalities: ['video-generation'] },
+      { id: 'wan3.0-video-prime', displayName: 'Wan 3.0 Video Prime', modalities: ['video-generation'] },
+    ],
+  },
 ];
 
 /** Flatten: count of providers and models in the catalog. */

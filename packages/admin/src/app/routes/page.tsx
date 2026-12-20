@@ -28,7 +28,7 @@ const STRATEGIES = [
 const MODALITIES = [
   { id: 'chat', label: 'Chat', desc: 'Text conversation (/v1/chat/completions)' },
   { id: 'image', label: 'Image', desc: 'Image generation (/v1/images/generations) — target bisa provider REST atau model tool MCP (mis. Kling text_to_image); campur se-modality dgn failover otomatis' },
-  { id: 'video', label: 'Video', desc: 'Video generation, OpenAI Sora-style (/v1/videos — create, poll status, download) — target model tool MCP (mis. Kling text_to_video)' },
+  { id: 'video', label: 'Video', desc: 'Video generation (/v1/videos) via Kling MCP or Qwen Wan with auto-map' },
   { id: 'mcp', label: 'MCP Tools (non-generasi)', desc: 'Panggil tool MCP non-generasi via /v1/mcp/{route}/tools/{tool} (cek kredit, element_*, dll.). Generasi image/video TIDAK pakai modality ini — pakai modality Image/Video biasa' },
   { id: 'speech', label: 'Speech', desc: 'Text-to-speech (/v1/audio/speech)' },
   { id: 'transcribe', label: 'Transcribe', desc: 'Audio→text (/v1/audio/transcriptions)' },
@@ -249,6 +249,11 @@ function RouteForm({ title, submitLabel, route, onSubmit }: { title: string; sub
 
   // Only providers that support the selected modality can be picked as targets.
   const capableProviders = providers?.data.filter((p) => p.modalities.includes(providerCapabilityModality(form.modality))) ?? [];
+  const showMapping = (providerId: string) => form.modality === 'image' || form.modality === 'speech'
+    || (form.modality === 'video' && capableProviders.some((p) => p.id === providerId && p.protocol === 'openai'));
+  const mappingTitle = form.modality === 'video'
+    ? 'Select auto-map to send OpenAI-style video requests to Qwen Wan.'
+    : 'Body mapping — verbatim forwards the payload. Auto-map translates it for the target provider.';
 
   const addTarget = () => {
     if (!newTarget.provider || !newTarget.model) return;
@@ -449,12 +454,12 @@ const ROUTE_TO_MODEL_MODALITY: Record<string, string[]> = {
                       {targetModalityChoices(form.modality).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
                     </select>
                   )}
-                  {(form.modality === 'image' || form.modality === 'speech') && (
+                  {showMapping(t.provider) && (
                     <select
                       value={t.mapping}
                       onChange={(e) => updateTarget(i, { mapping: e.target.value })}
                       className="h-7 rounded-md border border-border bg-background px-1.5 text-[11px]"
-                      title="Body mapping — verbatim: teruskan request/response apa adanya (default). auto: translate body ke format native target (Kling/Qwen/OpenAI edits; Qwen TTS) dan convert response balik ke format OpenAI/binary audio."
+                      title={mappingTitle}
                     >
                       <option value="">verbatim</option>
                       <option value="auto">auto-map</option>
@@ -493,12 +498,12 @@ const ROUTE_TO_MODEL_MODALITY: Record<string, string[]> = {
                   {targetModalityChoices(form.modality).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
                 </select>
               )}
-              {(form.modality === 'image' || form.modality === 'speech') && (
+              {showMapping(newTarget.provider) && (
                 <select
                   value={newTarget.mapping}
                   onChange={(e) => setNewTarget({ ...newTarget, mapping: e.target.value })}
                   className="h-9 w-28 rounded-md border border-border bg-background px-2 text-[11px]"
-                  title="Body mapping — verbatim: teruskan apa adanya (default). auto: translate body ke format native target (mis. Qwen TTS) dan convert response balik ke format OpenAI/binary audio."
+                  title={mappingTitle}
                 >
                   <option value="">verbatim</option>
                   <option value="auto">auto-map</option>

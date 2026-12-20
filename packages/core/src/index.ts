@@ -6,6 +6,8 @@ export { encryptJSON, decryptJSON, sha256Hex, type EncryptedBlob } from './crypt
 export { generateApiKey, hashApiKey, extractBearer, type GeneratedKey } from './api-key.js';
 export { seed } from './seed.js';
 export { callProvider, GatewayCallError, isFailoverable } from './provider.js';
+export { buildDashScopePollUrl } from './dashscope.js';
+export { pollDashScopeVideo } from './adapters/dashscope-video.js';
 export {
   convertChatRequestToResponses,
   convertResponsesToChat,

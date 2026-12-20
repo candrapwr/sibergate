@@ -496,6 +496,8 @@ function migrate(db: DB): void {
     );
     CREATE INDEX IF NOT EXISTS idx_video_jobs_created ON video_jobs(created_at);
   `);
+  addColumnIfMissing(db, 'video_jobs', 'upstream_origin', 'TEXT');
+  addColumnIfMissing(db, 'video_jobs', 'upstream_key_id', 'TEXT');
 }
 
 /**

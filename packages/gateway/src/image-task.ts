@@ -252,21 +252,6 @@ export function isDashScopeImageBody(body: unknown): boolean {
 }
 
 /**
- * Bangun URL polling task DashScope: {origin}/api/v1/tasks/{task_id}.
- * Endpoint task bersifat generik per-host (bukan turunan endpoint image),
- * jadi cukup ambil origin dari baseUrl provider.
- */
-export function buildDashScopePollUrl(provider: Provider, taskId: string): string {
-  try {
-    const origin = new URL(provider.baseUrl).origin;
-    return `${origin}/api/v1/tasks/${encodeURIComponent(taskId)}`;
-  } catch {
-    // baseUrl aneh (relatif dsb) — fallback best-effort concat.
-    return `${provider.baseUrl.replace(/\/+$/, '')}/api/v1/tasks/${encodeURIComponent(taskId)}`;
-  }
-}
-
-/**
  * Ekstrak URL gambar dari output DashScope (task final maupun sync).
  * Mendukung dua varian output:
  *   - choices[].message.content[] : [{image: url}] (multimodal — Qwen-Image,

@@ -23,6 +23,8 @@ import {
   buildTransport,
   mcpToolsList,
   pollMcpTaskOnce,
+  buildDashScopePollUrl,
+  pollDashScopeVideo,
   admin,
 } from '@sibergate/core';
 import { authMiddleware, requestIdMiddleware, type Vars } from './middleware.js';
@@ -35,7 +37,6 @@ import {
   buildOpenAIImageResponse,
   isDashScopeTaskResponse,
   isDashScopeImageBody,
-  buildDashScopePollUrl,
   pollDashScopeTaskUntilDone,
   convertDashScopeImageBody,
 } from './image-task.js';
@@ -853,7 +854,7 @@ export function createApp(configStore: ConfigStore) {
   app.post('/v1/music/generations', (c) => modalityHandler(c, configStore, 'music', '/v1/music/generations'));
 
   // SiberGate extension — OpenAI-style video generation (Sora-shaped API,
-  // /v1/videos). Dibackend provider MCP (mis. Kling text_to_video): POST submit
+  // /v1/videos). Backend Kling MCP atau Wan via DashScope: POST submit
   // → job id; GET poll status (via tool polling query_tasks); GET content
   // stream mp4; DELETE hapus job lokal.
   app.post('/v1/videos', (c) => videoCreateHandler(c, configStore));
@@ -1336,12 +1337,12 @@ async function imageHandler(c: Context, configStore: ConfigStore, { edits = fals
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
- * VIDEO (modality 'video') — OpenAI-style /v1/videos, dibackend provider MCP.
+ * VIDEO (modality 'video') — OpenAI-style /v1/videos, via MCP or DashScope.
  *
  * POST   /v1/videos            → submit tool generasi (mis. text_to_video);
  *                                bila async (generation_id) → job status
  *                                queued + id; bila sync → langsung completed.
- * GET    /v1/videos/:id        → poll tool polling (query_tasks) sekali lalu
+ * GET    /v1/videos/:id        → poll upstream sekali lalu
  *                                balas status OpenAI video object.
  * GET    /v1/videos/:id/content→ stream bytes mp4 dari URL aset final.
  * DELETE /v1/videos/:id        → hapus job lokal (task upstream tak bisa
@@ -1396,7 +1397,9 @@ async function videoCreateHandler(c: Context, configStore: ConfigStore) {
   const path = '/v1/videos';
 
   const parsed = await c.req.json().catch(() => null);
-  if (!parsed) return errorResponse(c, 400, 'Request body must be valid JSON.', 'invalid_request_error');
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return errorResponse(c, 400, 'Request body must be a JSON object.', 'invalid_request_error');
+  }
   const body = parsed as Record<string, unknown>;
 
   const routeId = String(body.model ?? '');
@@ -1439,9 +1442,9 @@ async function videoCreateHandler(c: Context, configStore: ConfigStore) {
   try {
     const { response, servedBy, latencyMs, servedByKeyId, trail } = await executeRoute(config, route, body, controller.signal, passthroughHeaders);
     const successTraced = traceOnSuccess({ requestId, c, route: route.id, trail, servedBy });
-    // Adapter video (MCP) mengembalikan payload ternormalisasi (JSON).
+    // Both video adapters return the normalized task as JSON.
     const payload = (await response.json().catch(() => null)) as
-      | { taskRef?: string | null; status?: string | null; videoUrls?: string[]; otherUrls?: string[]; text?: string; taskStatus?: string | null }
+      | { taskRef?: string | null; status?: VideoJob['status'] | null; videoUrls?: string[]; otherUrls?: string[]; text?: string; taskStatus?: string | null; upstreamOrigin?: string }
       | null;
     if (!payload) {
       throw Object.assign(new Error('Video adapter returned a non-JSON body.'), { code: 'server_error' });
@@ -1455,15 +1458,18 @@ async function videoCreateHandler(c: Context, configStore: ConfigStore) {
       providerId: servedBy.providerId,
       modelId: servedBy.modelId,
       pollTool,
+      upstreamOrigin: payload.upstreamOrigin,
+      upstreamKeyId: servedByKeyId,
       taskRef: payload.taskRef ?? null,
-      status: failed ? 'failed' : completed ? 'completed' : ((payload.status as VideoJob['status']) ?? 'queued'),
+      status: failed ? 'failed' : completed ? 'completed' : (payload.status ?? 'queued'),
       result: {
         // Echo request utk objek video (prompt/seconds/size) — dipertahankan
         // saat update poll (merge by key __request).
         __request: { prompt: body.prompt, seconds: body.seconds, size: body.size },
         ...payload,
       },
-      videoUrls: completed ? pickVideoUrls(payload as { videoUrls: string[]; otherUrls: string[] }) : [],
+      videoUrls: completed ? pickVideoUrls({ videoUrls: payload.videoUrls ?? [], otherUrls: payload.otherUrls ?? [] }) : [],
+      error: failed && payload.upstreamOrigin ? (payload.text || payload.taskStatus || 'generation failed').slice(0, 300) : null,
       apiKeyId: c.get('apiKeyId') ?? null,
     });
     const model = config.models.find((m) => m.id === servedBy.modelId);
@@ -1499,7 +1505,8 @@ async function videoCreateHandler(c: Context, configStore: ConfigStore) {
       errorMessage: (e.message ?? String(e)).slice(0, 300),
       metadata: traced ? { hasTrace: true } : undefined,
     });
-    const type = e.code === 'timeout' ? 'timeout_error' : e.code === 'rate_limited' ? 'rate_limit_exceeded' : 'upstream_error';
+    const type = e.code === 'invalid_video_request' ? 'invalid_request_error'
+      : e.code === 'timeout' ? 'timeout_error' : e.code === 'rate_limited' ? 'rate_limit_exceeded' : 'upstream_error';
     return errorResponse(c, status, e.message ?? 'Upstream error.', type, e.code ?? null, 'video_generation');
   } finally {
     clearTimeout(timeout);
@@ -1518,23 +1525,33 @@ async function videoStatusHandler(c: Context, configStore: ConfigStore) {
 
   // Poll sekali per GET selama task masih berjalan (klien yang mengatur ritme
   // polling — sama seperti pola OpenAI Videos API).
-  if ((job.status === 'queued' || job.status === 'in_progress') && job.taskRef && job.pollTool) {
-    const provider = config.providers.find((p) => p.id === job!.providerId && p.enabled && p.protocol === 'mcp');
-    if (provider) {
+  const { providerId, taskRef, pollTool, upstreamOrigin, upstreamKeyId } = job;
+  if ((job.status === 'queued' || job.status === 'in_progress') && taskRef && (pollTool || upstreamOrigin)) {
+    const provider = config.providers.find((p) => p.id === providerId && p.enabled);
+    if (provider && (upstreamOrigin ? provider.protocol !== 'mcp' : provider.protocol === 'mcp')) {
       try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 30_000);
+        const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(30_000)]);
         let normalized;
-        try {
+        if (upstreamOrigin) {
+          const key = upstreamKeyId ? config.providerKeys.find((k) => k.id === upstreamKeyId && k.providerId === providerId && k.enabled && k.value) : null;
+          if (upstreamKeyId && !key) throw new Error('The upstream key used to submit this video is unavailable.');
+          if (!upstreamKeyId && config.providerKeys.some((k) => k.providerId === providerId && k.isDefault && k.value)) {
+            throw new Error('The upstream default key changed after the video was submitted.');
+          }
+          const resolved = resolveProxy(providerId, job.routeId);
+          const transport = resolved ? buildTransport(resolved, provider.baseUrl) : undefined;
+          normalized = await pollDashScopeVideo(
+            { ...transport, provider: key ? { ...provider, apiKey: key.value } : provider, signal }, upstreamOrigin, taskRef,
+          );
+        } else if (pollTool) {
           normalized = await pollMcpTaskOnce(
             provider,
-            { pollTool: job!.pollTool!, pollToolArg: provider.mcpOptions?.pollToolArg },
-            job!.taskRef!,
-            { signal: controller.signal },
+            { pollTool, pollToolArg: provider.mcpOptions?.pollToolArg },
+            taskRef,
+            { signal },
           );
-        } finally {
-          clearTimeout(timer);
         }
+        if (!normalized) return c.json(videoJobToObject(job));
         if (normalized.status === 'completed') {
           job = admin.updateVideoJob(job.id, {
             status: 'completed',
@@ -1558,7 +1575,7 @@ async function videoStatusHandler(c: Context, configStore: ConfigStore) {
       } catch (err) {
         // Poll gagal (transient — rate limit/network): JANGAN gagalkan job;
         // balas status terakhir + catatan error utk klien.
-        pushConsoleLog('warn', 'mcp', `video job ${job.id} poll failed: ${(err as Error).message?.slice(0, 200)}`, {
+        pushConsoleLog('warn', upstreamOrigin ? 'upstream' : 'mcp', `video job ${job.id} poll failed: ${(err as Error).message?.slice(0, 200)}`, {
           route: job.routeId, provider: job.providerId, taskRef: job.taskRef,
         });
         return c.json({
@@ -1608,7 +1625,7 @@ async function videoContentHandler(c: Context, configStore: ConfigStore) {
     return errorResponse(c, 502, `Failed to fetch video content: ${(err as Error).message}`, 'upstream_error', 'video_fetch_failed');
   }
   if (!res.ok || !res.body) {
-    return errorResponse(c, 502, `Failed to fetch video content (upstream ${res.status}). URL aset mungkin kedaluwarsa (valid 24 jam di Kling).`, 'upstream_error', 'video_fetch_failed');
+    return errorResponse(c, 502, `Failed to fetch video content (upstream ${res.status}). The asset URL may have expired.`, 'upstream_error', 'video_fetch_failed');
   }
   return new Response(res.body, {
     status: 200,

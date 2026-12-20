@@ -1129,6 +1129,16 @@ hasilnya dinormalisasi (`taskRef`, `status`, `imageUrls`, `videoUrls`, `text`,
 - Modality `chat` via MCP (server MCP yang mengekspos LLM sebagai tool) belum
   didukung — gunakan tool lewat endpoint generik bila ada.
 
+## Generasi video Qwen Wan
+
+Impor preset `qwen-payg` dari katalog, aktifkan provider, dan tambahkan API key Pay-as-you-go Singapura. Buat route **Video** bernama `wan-video`, pilih model `qwen-payg/wan3.0-video-prime`, lalu set **`auto-map`** pada target tersebut.
+
+Kirim `POST /v1/videos` dengan `{"model":"wan-video","prompt":"A kitten on a moonlit rooftop","seconds":"5"}`. Gateway memakai `480P`, rasio `adaptive`, dan 5 detik secara default. Contoh `size` opsional adalah `1280x720`, yang dipetakan ke `720P` dengan rasio `16:9`. Integrasi Wan ini mendukung text-to-video.
+
+Di dashboard, **Routes → Test Route** menyediakan request video, **Check status**, dan **Fetch video**. **Media Lab → Video** mengecek status otomatis dan menampilkan pemutar serta tombol unduh setelah video siap.
+
+Cek hasil lewat `GET /v1/videos/{id}`, lalu unduh lewat `GET /v1/videos/{id}/content` saat `status` menjadi `completed`. Adapter juga mengenali host Token Plan untuk `wan3.0-video` dengan key `sk-sp-` dalam konteks penggunaan yang didukung QwenCloud. Request backend aplikasi memakai Pay-as-you-go. [API Wan 3.0](https://docs.qwencloud.com/api-reference/video-generation/wan30-video/create-task) · [Cakupan Token Plan](https://docs.qwencloud.com/developer-guides/clients-and-developer-tools/other-tools)
+
 ## 🔌 Referensi API
 
 | Method | Path | Deskripsi |
@@ -1142,7 +1152,7 @@ hasilnya dinormalisasi (`taskRef`, `status`, `imageUrls`, `videoUrls`, `text`,
 | `POST` | `/v1/audio/transcriptions` | Speech-to-text |
 | `POST` | `/v1/embeddings` | Embedding teks |
 | `POST` | `/v1/music/generations` | Text-to-music (ekstensi SiberGate) |
-| `POST` | `/v1/videos` | **Generasi video** (OpenAI Sora-style) — submit job, dibackend provider MCP (mis. Kling `text_to_video`). Lihat [MCP Provider](#-mcp-provider--model-context-protocol) |
+| `POST` | `/v1/videos` | **Generasi video** (OpenAI Sora-style) via Kling MCP atau [Qwen Wan](#generasi-video-qwen-wan) |
 | `GET` | `/v1/videos/:id` | Status job video (poll; satu GET = satu poll upstream) |
 | `GET` | `/v1/videos/:id/content` | Download/stream bytes video (mp4) hasil job |
 | `DELETE` | `/v1/videos/:id` | Hapus job video lokal (task upstream tidak bisa dibatalkan) |

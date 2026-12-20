@@ -3,6 +3,7 @@ import { getLatency, hasLatencyEstimate, recordFailure, recordLatency } from './
 import { callProvider, GatewayCallError, isFailoverable } from './provider.js';
 import { pushConsoleLog } from './console-log.js';
 import { resolveProxy, buildTransport, pushProxyLog, redactProxyUrl } from './proxy/index.js';
+import { dashScopeVideoOrigin } from './dashscope.js';
 
 /**
  * Run `fn` with a fresh AbortController whose timeout is `budgetMs`, while
@@ -114,13 +115,12 @@ export async function executeRoute(
       // generik), image, video. Modality lain (chat dkk.) tidak didukung.
       if (em !== 'mcp' && em !== 'image' && em !== 'video') return false;
     } else {
-      // Modality mcp/video = jalur MCP-only (video REST passthrough belum ada).
-      if (em === 'mcp' || em === 'video') return false;
+      if (em === 'mcp') return false;
       // Modality tools-text* reuse endpoint chat (tool calling via text
       // generation, upstream tetap /v1/chat/completions). Anggap supported bila
       // endpoint chat ada.
       const endpointKey = isToolsTextModality(em) ? 'chat' : em;
-      if (!p.endpoints[endpointKey]) return false;
+      if (em === 'video' ? !dashScopeVideoOrigin(p.baseUrl) : !p.endpoints[endpointKey]) return false;
     }
     const m = config.models.find((x) => x.id === t.modelId && x.enabled);
     if (!m) return false;
@@ -172,18 +172,18 @@ export async function executeRoute(
       break;
     }
     const baseProvider = config.providers.find((p) => p.id === target.providerId)!;
+    const modality = effectiveModality(target);
     // Resolve upstream key: bila target.keyId di-set & key enabled ada, clone
     // provider dgn value key tsb; bila tidak, pakai provider.apiKey default.
     // Clone (bukan mutate) supaya config shared gak terkontaminasi antar iterasi.
     const key = target.keyId
       ? config.providerKeys.find((k) => k.id === target.keyId && k.enabled && k.providerId === target.providerId)
-      : null;
-    const provider = key ? { ...baseProvider, apiKey: key.value } : baseProvider;
+      : modality === 'video' && baseProvider.protocol !== 'mcp'
+        // Persist the actual default key ID so later polls survive default-key changes.
+        ? config.providerKeys.find((k) => k.providerId === target.providerId && k.isDefault && k.value)
+        : undefined;
+    const provider = key ? { ...baseProvider, apiKey: key.enabled ? key.value : '' } : baseProvider;
     lastTarget = target;
-    // Modality target ini (override atau route default). Dipakai utk pilih
-    // adapter saat dispatch. servedBy (RouteTarget) juga membawa modality ini
-    // supaya gateway tahu converter mana yg dipakai saat response dikembalikan.
-    const modality = effectiveModality(target);
     const start = Date.now();
     // target.modelId adalah id internal namespaced ('{provider}/{name}'). Upstream
     // provider hanya mengenal nama asli, jadi strip prefix '{providerId}/' sebelum

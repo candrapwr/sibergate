@@ -146,9 +146,10 @@ export async function sendUpstream(opts: {
   url: string;
   method?: string;
   provider: Provider;
-  body: BodyInit;
+  body?: BodyInit;
   signal: AbortSignal;
   contentType?: string;
+  redirect?: RequestRedirect;
   /** Filtered client headers to forward to the upstream (allowlist only). */
   passthroughHeaders?: Record<string, string>;
   /** Optional undici dispatcher (ProxyAgent) to route through outbound proxy. */
@@ -235,6 +236,7 @@ export async function sendUpstream(opts: {
       headers,
       body: requestBody,
       signal,
+      redirect: opts.redirect,
       ...(opts.dispatcher ? { dispatcher: opts.dispatcher } : {}),
     });
   } catch (err) {
