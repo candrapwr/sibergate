@@ -1,9 +1,11 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { Hono, type Context } from 'hono';
 import {
   ConfigStore,
   computeCost,
   estimateTokens,
   executeRoute,
+  GatewayCallError,
   getRoute,
   logRequest,
   pushConsoleLog,
@@ -854,9 +856,8 @@ export function createApp(configStore: ConfigStore) {
   app.post('/v1/music/generations', (c) => modalityHandler(c, configStore, 'music', '/v1/music/generations'));
 
   // SiberGate extension — OpenAI-style video generation (Sora-shaped API,
-  // /v1/videos). Backend Kling MCP atau Wan via DashScope: POST submit
-  // → job id; GET poll status (via tool polling query_tasks); GET content
-  // stream mp4; DELETE hapus job lokal.
+  // /v1/videos). POST waits for DashScope Wan, or returns a job ID for Kling MCP.
+  // GET status can still resume pending jobs. GET content streams the asset.
   app.post('/v1/videos', (c) => videoCreateHandler(c, configStore));
   app.get('/v1/videos/:id', (c) => videoStatusHandler(c, configStore));
   app.get('/v1/videos/:id/content', (c) => videoContentHandler(c, configStore));
@@ -1339,15 +1340,17 @@ async function imageHandler(c: Context, configStore: ConfigStore, { edits = fals
 /* ─────────────────────────────────────────────────────────────────────────
  * VIDEO (modality 'video') — OpenAI-style /v1/videos, via MCP or DashScope.
  *
- * POST   /v1/videos            → submit tool generasi (mis. text_to_video);
- *                                bila async (generation_id) → job status
- *                                queued + id; bila sync → langsung completed.
+ * POST   /v1/videos            → submit and wait for Wan; submit only for MCP.
  * GET    /v1/videos/:id        → poll upstream sekali lalu
  *                                balas status OpenAI video object.
  * GET    /v1/videos/:id/content→ stream bytes mp4 dari URL aset final.
  * DELETE /v1/videos/:id        → hapus job lokal (task upstream tak bisa
  *                                dibatalkan — catatan di README).
  * ───────────────────────────────────────────────────────────────────────── */
+
+const WAN_VIDEO_WAIT_MS = 300_000;
+const WAN_VIDEO_POLL_INTERVAL_MS = 5_000;
+const VIDEO_POLL_REQUEST_MS = 30_000;
 
 /** Bentuk objek video ala OpenAI (Sora API) dari job row. */
 function videoJobToObject(job: VideoJob): Record<string, unknown> {
@@ -1368,7 +1371,10 @@ function videoJobToObject(job: VideoJob): Record<string, unknown> {
       provider: job.providerId,
       task_ref: job.taskRef,
       poll_tool: job.pollTool,
-      ...(job.videoUrls.length ? { video_urls: job.videoUrls } : {}),
+      ...(job.videoUrls.length ? {
+        video_urls: job.videoUrls,
+        content_url: `/v1/videos/${job.id}/content`,
+      } : {}),
     },
     ...(job.status === 'failed' && job.error ? { error: { message: job.error } } : {}),
   };
@@ -1387,6 +1393,64 @@ function enforceVideoJobAccess(c: Context, job: VideoJob): Response | null {
     return errorResponse(c, 403, `API key is not allowed to access route '${job.routeId}'.`, 'permission_error');
   }
   return null;
+}
+
+function dashScopeVideoPoller(config: SiberGateConfig, job: VideoJob) {
+  const { providerId, taskRef, upstreamOrigin, upstreamKeyId } = job;
+  const provider = config.providers.find((p) => p.id === providerId && p.enabled && p.protocol !== 'mcp');
+  if (!provider || !upstreamOrigin || !taskRef) {
+    throw new GatewayCallError('unsupported', 'The provider or task used to submit this video is unavailable.');
+  }
+  const key = upstreamKeyId
+    ? config.providerKeys.find((k) => k.id === upstreamKeyId && k.providerId === providerId && k.enabled && k.value)
+    : null;
+  if (upstreamKeyId && !key) {
+    throw new GatewayCallError('unsupported', 'The upstream key used to submit this video is unavailable.');
+  }
+  if (!upstreamKeyId && config.providerKeys.some((k) => k.providerId === providerId && k.isDefault && k.value)) {
+    throw new GatewayCallError('unsupported', 'The upstream default key changed after the video was submitted.');
+  }
+  const resolved = resolveProxy(providerId, job.routeId);
+  const transport = resolved ? buildTransport(resolved, provider.baseUrl) : undefined;
+  const pollProvider = key ? { ...provider, apiKey: key.value } : provider;
+  return (signal: AbortSignal) => pollDashScopeVideo({ ...transport, provider: pollProvider, signal }, upstreamOrigin, taskRef);
+}
+
+function updateVideoFromPoll(job: VideoJob, task: Awaited<ReturnType<typeof pollDashScopeVideo>>): VideoJob {
+  return admin.updateVideoJob(job.id, {
+    status: task.status ?? 'in_progress',
+    progress: task.status === 'completed' ? 100 : Math.max(job.progress, task.progress ?? 0),
+    result: { ...(job.result ?? {}), ...task },
+    ...(task.status === 'completed' ? { videoUrls: pickVideoUrls(task) } : {}),
+    ...(task.status === 'failed' ? { error: task.text.slice(0, 300) || task.taskStatus || 'generation failed' } : {}),
+  }) ?? job;
+}
+
+async function waitForWanVideo(config: SiberGateConfig, job: VideoJob, clientSignal: AbortSignal): Promise<VideoJob> {
+  const poll = dashScopeVideoPoller(config, job);
+  const deadline = AbortSignal.timeout(WAN_VIDEO_WAIT_MS);
+  const signal = AbortSignal.any([clientSignal, deadline]);
+  try {
+    while (job.status === 'queued' || job.status === 'in_progress') {
+      await sleep(WAN_VIDEO_POLL_INTERVAL_MS, undefined, { signal });
+      try {
+        const task = await poll(AbortSignal.any([signal, AbortSignal.timeout(VIDEO_POLL_REQUEST_MS)]));
+        job = updateVideoFromPoll(job, task);
+      } catch (err) {
+        // A status-check retry never submits a second paid generation.
+        if (signal.aborted || !(err instanceof GatewayCallError)
+          || (err.code !== 'network' && err.code !== 'timeout' && err.code !== 'rate_limited' && (err.status ?? 0) < 500)) {
+          throw err;
+        }
+      }
+    }
+    return job;
+  } catch (err) {
+    if (deadline.aborted && !clientSignal.aborted) {
+      throw new GatewayCallError('timeout', `Video generation is still running. Resume using video ID '${job.id}'.`);
+    }
+    throw err;
+  }
 }
 
 async function videoCreateHandler(c: Context, configStore: ConfigStore) {
@@ -1419,9 +1483,8 @@ async function videoCreateHandler(c: Context, configStore: ConfigStore) {
     );
   }
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), route.timeoutMs ?? 60_000);
-  c.req.raw.signal?.addEventListener('abort', () => controller.abort(), { once: true });
+  const clientSignal = c.req.raw.signal;
+  const submitSignal = AbortSignal.any([clientSignal, AbortSignal.timeout(route.timeoutMs ?? 60_000)]);
 
   emitIncoming(c, route.id, 'video');
 
@@ -1439,8 +1502,9 @@ async function videoCreateHandler(c: Context, configStore: ConfigStore) {
     apiKeyId: c.get('apiKeyId') ?? null,
   };
 
+  let job: VideoJob | undefined;
   try {
-    const { response, servedBy, latencyMs, servedByKeyId, trail } = await executeRoute(config, route, body, controller.signal, passthroughHeaders);
+    const { response, servedBy, servedByKeyId, trail } = await executeRoute(config, route, body, submitSignal, passthroughHeaders);
     const successTraced = traceOnSuccess({ requestId, c, route: route.id, trail, servedBy });
     // Both video adapters return the normalized task as JSON.
     const payload = (await response.json().catch(() => null)) as
@@ -1453,7 +1517,7 @@ async function videoCreateHandler(c: Context, configStore: ConfigStore) {
     const completed = payload.status === 'completed'
       || (!payload.taskRef && (payload.videoUrls?.length || payload.otherUrls?.length));
     const pollTool = config.providers.find((p) => p.id === servedBy.providerId)?.mcpOptions?.pollTool ?? null;
-    const job = admin.createVideoJob({
+    job = admin.createVideoJob({
       routeId: route.id,
       providerId: servedBy.providerId,
       modelId: servedBy.modelId,
@@ -1472,24 +1536,30 @@ async function videoCreateHandler(c: Context, configStore: ConfigStore) {
       error: failed && payload.upstreamOrigin ? (payload.text || payload.taskStatus || 'generation failed').slice(0, 300) : null,
       apiKeyId: c.get('apiKeyId') ?? null,
     });
+    if (job.upstreamOrigin && (job.status === 'queued' || job.status === 'in_progress')) {
+      job = await waitForWanVideo(config, job, clientSignal);
+    }
+    if (job.upstreamOrigin && job.status === 'failed') {
+      throw new GatewayCallError('video_task_failed', job.error || 'Video generation failed.');
+    }
     const model = config.models.find((m) => m.id === servedBy.modelId);
     logRequest({
       ...baseLog,
       provider: servedBy.providerId,
       model: servedBy.modelId,
       upstreamKeyId: servedByKeyId ?? null,
-      latencyMs,
+      latencyMs: Math.round(performance.now() - startedAt),
       costUsd: computeCost(model?.inputPricePer1m, model?.outputPricePer1m, 0, 0),
       metadata: successTraced ? { trail, hasTrace: true } : { trail },
     });
     return c.json(videoJobToObject(job));
   } catch (err) {
     const e = err as Error & { code?: string; status?: number; servedBy?: { provider: string; model: string; keyId?: string | null }; upstream?: { url?: string; status?: number; body?: string | null; requestBody?: string | null; requestHeaders?: Record<string,string> | null } };
-    const status = mapUpstreamErrorStatus(e);
+    const status = mapUpstreamErrorStatus(e, clientSignal.aborted);
     const latencyMs = Math.round(performance.now() - startedAt);
     const traced = maybeSaveRequestTrace({
       requestId, c, body, route: route.id,
-      provider: e.servedBy?.provider ?? null, model: e.servedBy?.model ?? null,
+      provider: job?.providerId ?? e.servedBy?.provider ?? null, model: job?.modelId ?? e.servedBy?.model ?? null,
       upstreamUrl: e.upstream?.url, upstreamStatus: e.upstream?.status, upstreamBody: e.upstream?.body, upstreamRequestBody: e.upstream?.requestBody, upstreamRequestHeaders: e.upstream?.requestHeaders,
       hadFailover: false,
       force: true,
@@ -1498,18 +1568,17 @@ async function videoCreateHandler(c: Context, configStore: ConfigStore) {
       ...baseLog,
       status,
       latencyMs,
-      provider: e.servedBy?.provider ?? null,
-      model: e.servedBy?.model ?? null,
-      upstreamKeyId: e.servedBy?.keyId ?? null,
+      provider: job?.providerId ?? e.servedBy?.provider ?? null,
+      model: job?.modelId ?? e.servedBy?.model ?? null,
+      upstreamKeyId: job?.upstreamKeyId ?? e.servedBy?.keyId ?? null,
       errorCode: e.code ?? null,
       errorMessage: (e.message ?? String(e)).slice(0, 300),
       metadata: traced ? { hasTrace: true } : undefined,
     });
     const type = e.code === 'invalid_video_request' ? 'invalid_request_error'
       : e.code === 'timeout' ? 'timeout_error' : e.code === 'rate_limited' ? 'rate_limit_exceeded' : 'upstream_error';
+    if (job) c.header('X-SiberGate-Video-Id', job.id);
     return errorResponse(c, status, e.message ?? 'Upstream error.', type, e.code ?? null, 'video_generation');
-  } finally {
-    clearTimeout(timeout);
   }
 }
 
@@ -1525,53 +1594,16 @@ async function videoStatusHandler(c: Context, configStore: ConfigStore) {
 
   // Poll sekali per GET selama task masih berjalan (klien yang mengatur ritme
   // polling — sama seperti pola OpenAI Videos API).
-  const { providerId, taskRef, pollTool, upstreamOrigin, upstreamKeyId } = job;
+  const { providerId, taskRef, pollTool, upstreamOrigin } = job;
   if ((job.status === 'queued' || job.status === 'in_progress') && taskRef && (pollTool || upstreamOrigin)) {
     const provider = config.providers.find((p) => p.id === providerId && p.enabled);
     if (provider && (upstreamOrigin ? provider.protocol !== 'mcp' : provider.protocol === 'mcp')) {
       try {
-        const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(30_000)]);
-        let normalized;
-        if (upstreamOrigin) {
-          const key = upstreamKeyId ? config.providerKeys.find((k) => k.id === upstreamKeyId && k.providerId === providerId && k.enabled && k.value) : null;
-          if (upstreamKeyId && !key) throw new Error('The upstream key used to submit this video is unavailable.');
-          if (!upstreamKeyId && config.providerKeys.some((k) => k.providerId === providerId && k.isDefault && k.value)) {
-            throw new Error('The upstream default key changed after the video was submitted.');
-          }
-          const resolved = resolveProxy(providerId, job.routeId);
-          const transport = resolved ? buildTransport(resolved, provider.baseUrl) : undefined;
-          normalized = await pollDashScopeVideo(
-            { ...transport, provider: key ? { ...provider, apiKey: key.value } : provider, signal }, upstreamOrigin, taskRef,
-          );
-        } else if (pollTool) {
-          normalized = await pollMcpTaskOnce(
-            provider,
-            { pollTool, pollToolArg: provider.mcpOptions?.pollToolArg },
-            taskRef,
-            { signal },
-          );
-        }
-        if (!normalized) return c.json(videoJobToObject(job));
-        if (normalized.status === 'completed') {
-          job = admin.updateVideoJob(job.id, {
-            status: 'completed',
-            progress: 100,
-            videoUrls: pickVideoUrls(normalized),
-            result: { ...(job.result ?? {}), ...normalized },
-          }) ?? job;
-        } else if (normalized.status === 'failed') {
-          job = admin.updateVideoJob(job.id, {
-            status: 'failed',
-            error: normalized.text.slice(0, 300) || normalized.taskStatus || 'generation failed',
-            result: { ...(job.result ?? {}), ...normalized },
-          }) ?? job;
-        } else {
-          job = admin.updateVideoJob(job.id, {
-            status: normalized.status ?? 'in_progress',
-            progress: normalized.progress ?? job.progress,
-            result: { ...(job.result ?? {}), ...normalized },
-          }) ?? job;
-        }
+        const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(VIDEO_POLL_REQUEST_MS)]);
+        const normalized = upstreamOrigin
+          ? await dashScopeVideoPoller(config, job)(signal)
+          : await pollMcpTaskOnce(provider, { pollTool: pollTool!, pollToolArg: provider.mcpOptions?.pollToolArg }, taskRef, { signal });
+        job = updateVideoFromPoll(job, normalized);
       } catch (err) {
         // Poll gagal (transient — rate limit/network): JANGAN gagalkan job;
         // balas status terakhir + catatan error utk klien.

@@ -65,24 +65,35 @@ export function RouteTestDialog({ route }: { route: Route }) {
   const { sendRaw, testing } = useRouteTest();
   const [result, setResult] = useState<RawResult | null>(null);
   const [videoJob, setVideoJob] = useState<VideoJob | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const mediaUrl = result?.mediaUrl;
 
   useEffect(() => {
     if (mediaUrl) return () => URL.revokeObjectURL(mediaUrl);
   }, [mediaUrl]);
+  useEffect(() => {
+    if (previewUrl) return () => URL.revokeObjectURL(previewUrl);
+  }, [previewUrl]);
 
   const curlPreview = buildCurlPreview({ method, url: externalUrl, headers, body });
 
   const run = async (requestMethod = method, requestPath = path) => {
     try {
+      setPreviewUrl(null);
       if (modality === 'video' && requestMethod === 'POST') setVideoJob(null);
       const r = await sendRaw({ method: requestMethod, proxyPath: requestPath, headers, body });
       setResult(r);
       if (modality === 'video' && r.ok && r.headers['content-type']?.includes('json')) {
         const response: unknown = JSON.parse(r.body);
-        if (isVideoJob(response)) setVideoJob(response);
-        else if (requestMethod === 'DELETE') setVideoJob(null);
+        if (isVideoJob(response)) {
+          setVideoJob(response);
+          if (requestMethod === 'POST' && response.status === 'completed') {
+            const content = await sendRaw({ method: 'GET', proxyPath: `${videoJobPath(response.id)}/content`, headers, body: '' });
+            if (content.mediaUrl) setPreviewUrl(content.mediaUrl);
+            else toast.error('Could not load the video. Use Fetch video to retry.');
+          }
+        } else if (requestMethod === 'DELETE') setVideoJob(null);
       } else if (modality === 'video' && requestMethod === 'DELETE' && r.ok) {
         setVideoJob(null);
       }
@@ -219,6 +230,7 @@ export function RouteTestDialog({ route }: { route: Route }) {
                 setPath(defaultProxyPath);
                 setVideoJob(null);
                 setResult(null);
+                setPreviewUrl(null);
               }}>
                 New video request
               </Button>
@@ -226,6 +238,7 @@ export function RouteTestDialog({ route }: { route: Route }) {
           )}
 
           {result && <ResponsePanel result={result} />}
+          {previewUrl && <VideoPreview src={previewUrl} />}
         </div>
       </DialogContent>
     </Dialog>

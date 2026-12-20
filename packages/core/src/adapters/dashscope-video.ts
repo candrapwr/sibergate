@@ -4,7 +4,7 @@ import { GatewayCallError, sendUpstream, type AdapterCall } from '../provider.js
 
 const WAN_VIDEO_MODELS = new Set(['wan3.0-video', 'wan3.0-video-prime']);
 const RATIOS = ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'];
-const RESOLUTIONS = [480, 720, 1080];
+const RESOLUTIONS = ['480P', '720P', '1080P'];
 
 type VideoTask = Pick<NormalizedToolCall, 'taskRef' | 'taskStatus' | 'status' | 'progress' | 'text' | 'videoUrls' | 'otherUrls'>;
 type DashScopeCall = Pick<AdapterCall, 'provider' | 'signal' | 'dispatcher' | 'relay'>;
@@ -24,21 +24,29 @@ function mapWanVideo(body: AdapterCall['body'], model: string) {
     invalid('seconds must be an integer between 2 and 30.');
   }
 
-  let resolution = '480P';
+  const requestedResolution = typeof body.resolution === 'string' ? body.resolution.trim().toUpperCase() : undefined;
+  if (body.resolution !== undefined && (!requestedResolution || !RESOLUTIONS.includes(requestedResolution))) {
+    invalid('resolution must be 480P, 720P, or 1080P.');
+  }
+
+  let resolution = requestedResolution ?? '480P';
   let ratio = 'adaptive';
   if (body.size !== undefined) {
     const dimensions = typeof body.size === 'string' ? /^(\d{1,4})x(\d{1,4})$/.exec(body.size) : null;
     const width = Number(dimensions?.[1]);
     const height = Number(dimensions?.[2]);
-    const shortSide = Math.min(width, height);
+    const sizeResolution = `${Math.min(width, height)}P`;
     const aspect = RATIOS.find((candidate) => {
       const [w, h] = candidate.split(':').map(Number);
       return Math.abs(width * h! - height * w!) <= height * w! * 0.01;
     });
-    if (!RESOLUTIONS.includes(shortSide) || !aspect) {
+    if (!RESOLUTIONS.includes(sizeResolution) || !aspect) {
       invalid('size must use a 480, 720, or 1080 pixel short side and a supported Wan aspect ratio, for example 1280x720.');
     }
-    resolution = `${shortSide}P`;
+    if (requestedResolution && requestedResolution !== sizeResolution) {
+      invalid('resolution must match the short side of size when both are supplied.');
+    }
+    resolution = sizeResolution;
     ratio = aspect;
   }
   return { model, input: { prompt: body.prompt }, parameters: { resolution, ratio, duration } };

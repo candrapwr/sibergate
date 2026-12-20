@@ -251,7 +251,7 @@ const res = await fetch("${c.baseUrl}${ep.path}", {
   },
   body: JSON.stringify(${body}),
 });
-${c.modality === 'video' ? 'console.log(await res.json()); // Use the returned ID to poll GET /v1/videos/{id}.' : 'const { audio } = await res.json(); // data-uri or URL\nconsole.log(audio);'}`;
+${c.modality === 'video' ? 'console.log(await res.json()); // For completed jobs, use sibergate.video_urls to access the video.' : 'const { audio } = await res.json(); // data-uri or URL\nconsole.log(audio);'}`;
   },
 
   /* ──────────────────────────── Python ─────────────────────────── */
@@ -346,7 +346,7 @@ res = requests.post(
     },
     data=json.dumps(${body}),
 )
-${c.modality === 'video' ? 'print(res.json())  # Use the returned ID to poll GET /v1/videos/{id}.' : 'print(res.json()["audio"])  # data-uri or URL'}`;
+${c.modality === 'video' ? 'print(res.json())  # For completed jobs, use sibergate.video_urls to access the video.' : 'print(res.json()["audio"])  # data-uri or URL'}`;
   },
 
   /* ────────────────────────────── PHP ──────────────────────────── */

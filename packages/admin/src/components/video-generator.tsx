@@ -51,14 +51,19 @@ export function VideoGenerator({ routes, apiKey }: { routes: string[]; apiKey: s
         setJob(null);
         const submitHeaders = new Headers(headers);
         submitHeaders.set('Content-Type', 'application/json');
-        current = await readJob(await fetch(VIDEO_PROXY_PATH, {
+        const submitted = await fetch(VIDEO_PROXY_PATH, {
           method: 'POST', headers: submitHeaders, signal,
           body: JSON.stringify({
             model: route, prompt: prompt.trim(),
             ...(seconds ? { seconds } : {}),
             ...(size.trim() ? { size: size.trim() } : {}),
           }),
-        }));
+        });
+        const pendingId = submitted.headers.get('x-sibergate-video-id');
+        if (submitted.status === 504 && pendingId) {
+          setJob({ id: pendingId, object: 'video', status: 'queued' });
+        }
+        current = await readJob(submitted);
         signal.throwIfAborted();
         setJob(current);
       }
@@ -114,7 +119,7 @@ export function VideoGenerator({ routes, apiKey }: { routes: string[]; apiKey: s
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button onClick={() => void run()} disabled={busy || !route || !prompt.trim()}>
-            {busy ? <Loader2 size={14} className="animate-spin" /> : <Clapperboard size={14} />} Generate
+            {busy ? <Loader2 size={14} className="animate-spin" /> : <Clapperboard size={14} />} {busy ? 'Generating…' : 'Generate'}
           </Button>
           {error && job && job.status !== 'failed' && (
             <Button variant="outline" disabled={busy} onClick={() => void run(job)}>

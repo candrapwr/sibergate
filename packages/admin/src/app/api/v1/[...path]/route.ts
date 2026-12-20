@@ -91,6 +91,7 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   const init: RequestInit = {
     method: req.method,
     headers,
+    signal: req.signal,
   };
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     init.body = await req.text();

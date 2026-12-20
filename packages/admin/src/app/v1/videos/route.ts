@@ -12,6 +12,7 @@ export async function POST(req: NextRequest) {
       method: 'POST',
       headers,
       body: await req.text(),
+      signal: req.signal,
     });
     const resHeaders = new Headers(upstream.headers);
     resHeaders.delete('content-encoding');

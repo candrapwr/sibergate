@@ -1133,11 +1133,13 @@ hasilnya dinormalisasi (`taskRef`, `status`, `imageUrls`, `videoUrls`, `text`,
 
 Impor preset `qwen-payg` dari katalog, aktifkan provider, dan tambahkan API key Pay-as-you-go Singapura. Buat route **Video** bernama `wan-video`, pilih model `qwen-payg/wan3.0-video-prime`, lalu set **`auto-map`** pada target tersebut.
 
-Kirim `POST /v1/videos` dengan `{"model":"wan-video","prompt":"A kitten on a moonlit rooftop","seconds":"5"}`. Gateway memakai `480P`, rasio `adaptive`, dan 5 detik secara default. Contoh `size` opsional adalah `1280x720`, yang dipetakan ke `720P` dengan rasio `16:9`. Integrasi Wan ini mendukung text-to-video.
+Kirim `POST /v1/videos` dengan `{"model":"wan-video","prompt":"A kitten on a moonlit rooftop","seconds":"5","resolution":"480P"}`. `resolution` opsional dan dikirim ke `parameters.resolution` DashScope. Pilih `480P`, `720P`, atau `1080P`. Tanpa `resolution` dan `size`, gateway memakai `480P` dan rasio `adaptive`. `size: "1280x720"` menghasilkan `720P` dengan rasio `16:9`. Jika keduanya diisi, resolusi harus cocok dengan sisi pendek `size`. Integrasi Wan ini mendukung text-to-video.
 
-Di dashboard, **Routes → Test Route** menyediakan request video, **Check status**, dan **Fetch video**. **Media Lab → Video** mengecek status otomatis dan menampilkan pemutar serta tombol unduh setelah video siap.
+SiberGate menunggu hasil Wan di `POST /v1/videos`. Saat siap, respons berisi `status: "completed"`, URL di `sibergate.video_urls`, dan path unduhan via gateway di `sibergate.content_url`. **Test Route** dan **Media Lab → Video** langsung memuat pemutar dan tombol unduh dari hasil tersebut.
 
-Cek hasil lewat `GET /v1/videos/{id}`, lalu unduh lewat `GET /v1/videos/{id}/content` saat `status` menjadi `completed`. Untuk `wan3.0-video`, `auto-map` mengenali host Token Plan `token-plan.maas.qwencloudapi.com` dan `token-plan.ap-southeast-1.maas.aliyuncs.com`. Gunakan key `sk-sp-` dari layanan yang sesuai. Request backend aplikasi memakai Pay-as-you-go. [API Wan 3.0](https://docs.qwencloud.com/api-reference/video-generation/wan30-video/create-task) · [Video Alibaba Cloud Token Plan](https://www.alibabacloud.com/help/en/model-studio/token-plan-video-generation) · [Cakupan Token Plan QwenCloud](https://docs.qwencloud.com/developer-guides/clients-and-developer-tools/other-tools)
+Setelah submit berhasil, gateway menunggu maksimal lima menit. Jika lewat batas, gateway mengembalikan `504` dan `X-SiberGate-Video-Id` untuk melanjutkan cek lewat `GET /v1/videos/{id}`. Atur timeout klien dan reverse proxy agar bisa menunggu sepanjang request.
+
+Untuk `wan3.0-video`, `auto-map` mengenali host Token Plan `token-plan.maas.qwencloudapi.com` dan `token-plan.ap-southeast-1.maas.aliyuncs.com`. Gunakan key `sk-sp-` dari layanan yang sesuai. Request backend aplikasi memakai Pay-as-you-go. [API Wan 3.0](https://docs.qwencloud.com/api-reference/video-generation/wan30-video/create-task) · [Video Alibaba Cloud Token Plan](https://www.alibabacloud.com/help/en/model-studio/token-plan-video-generation) · [Cakupan Token Plan QwenCloud](https://docs.qwencloud.com/developer-guides/clients-and-developer-tools/other-tools)
 
 ## 🔌 Referensi API
 
@@ -1152,7 +1154,7 @@ Cek hasil lewat `GET /v1/videos/{id}`, lalu unduh lewat `GET /v1/videos/{id}/con
 | `POST` | `/v1/audio/transcriptions` | Speech-to-text |
 | `POST` | `/v1/embeddings` | Embedding teks |
 | `POST` | `/v1/music/generations` | Text-to-music (ekstensi SiberGate) |
-| `POST` | `/v1/videos` | **Generasi video** (OpenAI Sora-style) via Kling MCP atau [Qwen Wan](#generasi-video-qwen-wan) |
+| `POST` | `/v1/videos` | **Generasi video** via Kling MCP (job async) atau [Qwen Wan](#generasi-video-qwen-wan) (gateway menunggu hasil) |
 | `GET` | `/v1/videos/:id` | Status job video (poll; satu GET = satu poll upstream) |
 | `GET` | `/v1/videos/:id/content` | Download/stream bytes video (mp4) hasil job |
 | `DELETE` | `/v1/videos/:id` | Hapus job video lokal (task upstream tidak bisa dibatalkan) |
