@@ -2,11 +2,20 @@ import type { Provider } from './types.js';
 
 export const DASHSCOPE_VIDEO_SUBMIT_PATH = '/api/v1/services/aigc/video-generation/video-synthesis';
 
+const DASHSCOPE_TOKEN_PLAN_ORIGINS = new Set([
+  'https://token-plan.maas.qwencloudapi.com',
+  'https://token-plan.ap-southeast-1.maas.aliyuncs.com',
+]);
+
+export function isDashScopeTokenPlanOrigin(origin: string): boolean {
+  return DASHSCOPE_TOKEN_PLAN_ORIGINS.has(origin);
+}
+
 export function dashScopeVideoOrigin(baseUrl: string): string | null {
   try {
     const url = new URL(baseUrl);
     if (url.protocol === 'https:' && !url.port && !url.username && !url.password
-      && /^[a-z0-9-]+\.maas\.qwencloudapi\.com$/.test(url.hostname)) {
+      && (isDashScopeTokenPlanOrigin(url.origin) || /^[a-z0-9-]+\.maas\.qwencloudapi\.com$/.test(url.hostname))) {
       return url.origin;
     }
   } catch {

@@ -1137,7 +1137,7 @@ Kirim `POST /v1/videos` dengan `{"model":"wan-video","prompt":"A kitten on a moo
 
 Di dashboard, **Routes → Test Route** menyediakan request video, **Check status**, dan **Fetch video**. **Media Lab → Video** mengecek status otomatis dan menampilkan pemutar serta tombol unduh setelah video siap.
 
-Cek hasil lewat `GET /v1/videos/{id}`, lalu unduh lewat `GET /v1/videos/{id}/content` saat `status` menjadi `completed`. Adapter juga mengenali host Token Plan untuk `wan3.0-video` dengan key `sk-sp-` dalam konteks penggunaan yang didukung QwenCloud. Request backend aplikasi memakai Pay-as-you-go. [API Wan 3.0](https://docs.qwencloud.com/api-reference/video-generation/wan30-video/create-task) · [Cakupan Token Plan](https://docs.qwencloud.com/developer-guides/clients-and-developer-tools/other-tools)
+Cek hasil lewat `GET /v1/videos/{id}`, lalu unduh lewat `GET /v1/videos/{id}/content` saat `status` menjadi `completed`. Untuk `wan3.0-video`, `auto-map` mengenali host Token Plan `token-plan.maas.qwencloudapi.com` dan `token-plan.ap-southeast-1.maas.aliyuncs.com`. Gunakan key `sk-sp-` dari layanan yang sesuai. Request backend aplikasi memakai Pay-as-you-go. [API Wan 3.0](https://docs.qwencloud.com/api-reference/video-generation/wan30-video/create-task) · [Video Alibaba Cloud Token Plan](https://www.alibabacloud.com/help/en/model-studio/token-plan-video-generation) · [Cakupan Token Plan QwenCloud](https://docs.qwencloud.com/developer-guides/clients-and-developer-tools/other-tools)
 
 ## 🔌 Referensi API
 

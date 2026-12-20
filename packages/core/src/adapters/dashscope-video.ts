@@ -1,4 +1,4 @@
-import { buildDashScopePollUrl, dashScopeVideoOrigin, DASHSCOPE_VIDEO_SUBMIT_PATH } from '../dashscope.js';
+import { buildDashScopePollUrl, dashScopeVideoOrigin, isDashScopeTokenPlanOrigin, DASHSCOPE_VIDEO_SUBMIT_PATH } from '../dashscope.js';
 import type { NormalizedToolCall } from '../mcp/normalize.js';
 import { GatewayCallError, sendUpstream, type AdapterCall } from '../provider.js';
 
@@ -46,7 +46,7 @@ function mapWanVideo(body: AdapterCall['body'], model: string) {
 
 function requireDashScopeCredentials(call: DashScopeCall, origin: string): void {
   const { provider } = call;
-  const tokenPlan = origin === 'https://token-plan.maas.qwencloudapi.com';
+  const tokenPlan = isDashScopeTokenPlanOrigin(origin);
   if (provider.authScheme !== 'bearer' || !provider.apiKey.trim() || provider.apiKey.startsWith('sk-sp-') !== tokenPlan) {
     throw new GatewayCallError('unsupported', 'Use a bearer API key matching the configured QwenCloud billing endpoint.');
   }
@@ -92,7 +92,7 @@ export async function submitDashScopeVideo(call: AdapterCall): Promise<Response>
   if (!origin || call.mapping !== 'auto' || !WAN_VIDEO_MODELS.has(call.model)) {
     throw new GatewayCallError('unsupported', 'DashScope video requires a QwenCloud host, a Wan 3.0 video model, and auto-map.');
   }
-  if (origin === 'https://token-plan.maas.qwencloudapi.com' && call.model === 'wan3.0-video-prime') {
+  if (isDashScopeTokenPlanOrigin(origin) && call.model === 'wan3.0-video-prime') {
     throw new GatewayCallError('unsupported', 'wan3.0-video-prime requires a QwenCloud Pay-as-you-go endpoint.');
   }
   requireDashScopeCredentials(call, origin);
